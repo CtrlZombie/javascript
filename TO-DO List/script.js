@@ -14,6 +14,7 @@ document.addEventListener("DOMContentLoaded", function () {
 
   let tasks = [];
   let currentFilter = "all";
+  const reminderTimeouts = new Map(); // Храним таймеры отдельно от задач
 
   // Инициализация приложения
   function init() {
@@ -34,6 +35,14 @@ document.addEventListener("DOMContentLoaded", function () {
     showAllBtn.addEventListener("click", () => filterTasks("all"));
     showActiveBtn.addEventListener("click", () => filterTasks("active"));
     showCompletedBtn.addEventListener("click", () => filterTasks("completed"));
+  }
+
+  // Очистка таймера напоминания
+  function clearReminderTimeout(taskId) {
+    if (reminderTimeouts.has(taskId)) {
+      clearTimeout(reminderTimeouts.get(taskId));
+      reminderTimeouts.delete(taskId);
+    }
   }
 
   // Загрузка задач из localStorage
@@ -71,6 +80,7 @@ document.addEventListener("DOMContentLoaded", function () {
         renderTasks();
       })
       .catch((error) => {
+        console.error("Ошибка загрузки с сервера:", error);
         // Если сервер недоступен, используем localStorage
         if (storedTasks) {
           tasks = JSON.parse(storedTasks);
@@ -104,7 +114,6 @@ document.addEventListener("DOMContentLoaded", function () {
         text: task.title,
         completed: task.completed,
         reminder: false,
-        reminderTimeout: null,
         reminderTime: null,
       }));
 
@@ -117,7 +126,16 @@ document.addEventListener("DOMContentLoaded", function () {
 
   // Сохранение задач в localStorage
   function saveTasksToStorage() {
-    localStorage.setItem("todoTasks", JSON.stringify(tasks));
+    // Сохраняем только данные, без таймеров
+    const tasksToSave = tasks.map((task) => ({
+      id: task.id,
+      text: task.text,
+      completed: task.completed,
+      reminder: task.reminder,
+      reminderTime: task.reminderTime,
+    }));
+
+    localStorage.setItem("todoTasks", JSON.stringify(tasksToSave));
     updateStats();
   }
 
@@ -151,7 +169,6 @@ document.addEventListener("DOMContentLoaded", function () {
       text: text,
       completed: false,
       reminder: false,
-      reminderTimeout: null,
       reminderTime: null,
     };
 
@@ -168,10 +185,7 @@ document.addEventListener("DOMContentLoaded", function () {
   // Удаление задачи
   function deleteTask(id) {
     // Очищаем таймаут, если он есть
-    const taskToDelete = tasks.find((task) => task.id === id);
-    if (taskToDelete && taskToDelete.reminderTimeout) {
-      clearTimeout(taskToDelete.reminderTimeout);
-    }
+    clearReminderTimeout(id);
 
     tasks = tasks.filter((task) => task.id !== id);
     saveTasksToStorage();
@@ -185,13 +199,12 @@ document.addEventListener("DOMContentLoaded", function () {
     tasks = tasks.map((task) => {
       if (task.id === id) {
         // Если задача завершается, удаляем напоминание
-        if (!task.completed && task.reminderTimeout) {
-          clearTimeout(task.reminderTimeout);
+        if (!task.completed && task.reminder) {
+          clearReminderTimeout(task.id);
           return {
             ...task,
             completed: true,
             reminder: false,
-            reminderTimeout: null,
             reminderTime: null,
           };
         }
@@ -213,13 +226,10 @@ document.addEventListener("DOMContentLoaded", function () {
 
     // Если напоминание уже установлено - удаляем его
     if (task.reminder) {
-      if (task.reminderTimeout) {
-        clearTimeout(task.reminderTimeout);
-      }
+      clearReminderTimeout(task.id);
       tasks[taskIndex] = {
         ...task,
         reminder: false,
-        reminderTimeout: null,
         reminderTime: null,
       };
       showNotification("Напоминание удалено");
@@ -230,17 +240,21 @@ document.addEventListener("DOMContentLoaded", function () {
 
     // Запрашиваем время для напоминания
     const timeInput = prompt("Установите время напоминания (в секундах):");
-    if (!timeInput || isNaN(timeInput) || timeInput <= 0) {
-      showNotification("Введите корректное время в секундах", true);
+
+    // Строгая проверка ввода
+    if (!timeInput || timeInput.trim() === "") {
+      return; // Пользователь отменил ввод
+    }
+
+    const timeInSeconds = parseInt(timeInput, 10);
+
+    if (isNaN(timeInSeconds) || timeInSeconds <= 0) {
+      showNotification("Введите корректное положительное число секунд", true);
       return;
     }
 
-    const timeInSeconds = parseInt(timeInput);
-
     // Очищаем предыдущий таймаут, если был
-    if (task.reminderTimeout) {
-      clearTimeout(task.reminderTimeout);
-    }
+    clearReminderTimeout(task.id);
 
     // Устанавливаем новый таймаут
     const reminderTimeout = setTimeout(() => {
@@ -252,7 +266,6 @@ document.addEventListener("DOMContentLoaded", function () {
           return {
             ...t,
             reminder: false,
-            reminderTimeout: null,
             reminderTime: null,
           };
         }
@@ -260,12 +273,17 @@ document.addEventListener("DOMContentLoaded", function () {
       });
       saveTasksToStorage();
       renderTasks();
+
+      // Удаляем таймер из Map
+      reminderTimeouts.delete(id);
     }, timeInSeconds * 1000);
+
+    // Сохраняем таймер в отдельной Map
+    reminderTimeouts.set(id, reminderTimeout);
 
     tasks[taskIndex] = {
       ...task,
       reminder: true,
-      reminderTimeout: reminderTimeout,
       reminderTime: timeInSeconds,
     };
 
@@ -346,7 +364,6 @@ document.addEventListener("DOMContentLoaded", function () {
         taskItem.classList.add("reminder");
       }
 
-      // Обновленный HTML с правильным отображением кнопки напоминания
       taskItem.innerHTML = `
                 <input type="checkbox" class="task-checkbox" ${
                   task.completed ? "checked" : ""
@@ -383,4 +400,3 @@ document.addEventListener("DOMContentLoaded", function () {
   // Инициализация приложения
   init();
 });
-
